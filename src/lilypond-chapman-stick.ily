@@ -168,9 +168,9 @@
 
 %% Ink half-widths of the custom finger-shape heads -- the single source of truth
 %% for their size, used both to DRAW them and to ATTACH the stem at their edge.
-#(define stk-circle-r-filled 0.48)   ; filled circle (short notes)
-#(define stk-circle-r-open   0.5)    ; open ring (half/whole notes)
-#(define stk-diamond-r       0.56)   ; diamond half-diagonal; >0.5 clears the lines
+#(define stk-circle-r-filled 0.48)   % filled circle (short notes)
+#(define stk-circle-r-open   0.5)    % open ring (half/whole notes)
+#(define stk-diamond-r       0.56)   % diamond half-diagonal; >0.5 clears the lines
 
 %% A true CIRCLE notehead (LilyPond's default head is an oval).  Filled for
 %% short notes, an open ring for half/whole notes -- keeping fill = duration.
