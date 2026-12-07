@@ -172,22 +172,31 @@
 #(define stk-circle-r-open   0.5)    % open ring (half/whole notes)
 #(define stk-diamond-r       0.56)   % diamond half-diagonal; >0.5 clears the lines
 
+%% The sizes above are for a normal-size staff.  This scale (fontSize included)
+%% resizes the drawn heads and string boxes along with the font-glyph heads
+%% (triangle, square) on a resized staff (\magnifyStaff, fontSize).
+#(define (stk-font-mag grob)
+   (magstep (ly:grob-property grob 'font-size 0)))
+
 %% A true CIRCLE notehead (LilyPond's default head is an oval).  Filled for
 %% short notes, an open ring for half/whole notes -- keeping fill = duration.
 #(define (stk-circle-head grob)
-   (let* ((filled (>= (ly:grob-property grob 'duration-log 2) 2))
+   (let* ((mag    (stk-font-mag grob))
+          (filled (>= (ly:grob-property grob 'duration-log 2) 2))
           (circ   (grob-interpret-markup grob
                     (if filled
                         #{ \markup \draw-circle #stk-circle-r-filled #0.0  ##t #}
                         #{ \markup \draw-circle #stk-circle-r-open   #0.13 ##f #}))))
-     (ly:stencil-translate-axis circ (stk-head-center grob) X)))
+     (ly:stencil-translate-axis (ly:stencil-scale circ mag mag)
+                                (stk-head-center grob) X)))
 
 %% A DIAMOND notehead (middle finger): a square stood on its corner -- equal
 %% diagonals give 90-degree corners (not the vertically squished miThin glyph),
 %% sized so its top/bottom points just clear the staff lines.  Filled for short
 %% notes, an outline for half/whole; centred on the standard head like the circle.
 #(define (stk-diamond-head grob)
-   (let* ((filled (>= (ly:grob-property grob 'duration-log 2) 2))
+   (let* ((mag    (stk-font-mag grob))
+          (filled (>= (ly:grob-property grob 'duration-log 2) 2))
           (r      stk-diamond-r)
           (dia    (grob-interpret-markup grob
                     (if filled
@@ -196,7 +205,8 @@
                         #{ \markup \path #0.13 #(list (list 'moveto 0 r) (list 'lineto r 0)
                                                       (list 'lineto 0 (- r)) (list 'lineto (- r) 0)
                                                       (list 'closepath)) #}))))
-     (ly:stencil-translate-axis dia (stk-head-center grob) X)))
+     (ly:stencil-translate-axis (ly:stencil-scale dia mag mag)
+                                (stk-head-center grob) X)))
 
 %% Where the stem meets our circle / diamond.  The head REPORTS a standard
 %% notehead's width (for spacing), but our ink is narrower -- so attaching at the
@@ -208,9 +218,10 @@
           (dir    (if (ly:grob? stem) (ly:grob-property stem 'direction) UP))
           (style  (ly:grob-property grob 'style 'default))
           (filled (>= (ly:grob-property grob 'duration-log 2) 2))
-          (r      (cond ((eq? style 'stk-diamond) stk-diamond-r)
-                        (filled stk-circle-r-filled)
-                        (else stk-circle-r-open)))
+          (r      (* (stk-font-mag grob)
+                     (cond ((eq? style 'stk-diamond) stk-diamond-r)
+                           (filled stk-circle-r-filled)
+                           (else stk-circle-r-open))))
           (ext    (ly:stencil-extent
                     (ly:font-get-glyph (ly:grob-default-font grob) "noteheads.s2") X))
           (frac   (min 1.0 (/ r (/ (- (cdr ext) (car ext)) 2.0)))))
@@ -218,17 +229,21 @@
 
 %% A hollow (outlined, transparent inside) string-marker box that sits ON TOP
 %% of string line <n>.  Drawn from four thin filled edges so the inside stays
-%% empty; given empty extent so it never disturbs spacing/stems.
+%% empty; given empty extent so it never disturbs spacing/stems.  Its height and
+%% offset follow the staff (staff-space); its width and outline follow the
+%% notehead (font size).
 #(define (stk-string-box-stencil grob n)
-   (let* ((count (ly:grob-property grob 'stk-count 5))
+   (let* ((mag   (stk-font-mag grob))
+          (ss    (ly:staff-symbol-staff-space grob))
+          (count (ly:grob-property grob 'stk-count 5))
           (up    (ly:grob-property grob 'stk-up #t))
           (line  (stk-string-pos n count up))
           (pos  (ly:grob-property grob 'staff-position 0))
-          (dy   (/ (- line pos) 2.0))      ; staff-pos units -> spaces (line)
-          (w    1.2)                        ; half width of the box
-          (h    0.25)                        ; box height (~20% of a staff space)
-          (t    0.08)                       ; outline thickness
-          (y0   (- dy 0.02))                ; bottom edge ~on the line
+          (dy   (* ss (/ (- line pos) 2.0))) ; staff-pos units -> spaces (line)
+          (w    (* mag 1.2))                ; half width of the box
+          (h    (* ss 0.25))                ; box height (~20% of a staff space)
+          (t    (* mag 0.08))               ; outline thickness
+          (y0   (- dy (* ss 0.02)))         ; bottom edge ~on the line
           (y1   (+ y0 h))                   ; top edge (box sits above line)
           (edge (lambda (x1 x2 ya yb)
                   (ly:round-filled-box (cons x1 x2) (cons ya yb) 0.0)))
@@ -257,7 +272,8 @@
                 (nd    (length frets))
                 (idx   (list-index (lambda (x) (= x f)) frets)))
            (if (or (<= nd 1) (not idx)) 0.0
-               (* stk-string-spread 0.8 (- (* 2.0 (/ idx (- nd 1))) 1.0)))))))
+               (* (stk-font-mag grob) stk-string-spread 0.8
+                  (- (* 2.0 (/ idx (- nd 1))) 1.0)))))))
 
 %% Global notehead stencil: pick the head shape from 'style ('circle -> our
 %% circle, otherwise the built-in glyph, which handles fill-by-duration itself)
