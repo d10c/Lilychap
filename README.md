@@ -274,6 +274,16 @@ your own `StaffGroup`), use the generic `ChapmanStaff` with `\stickMelody` or
 \new ChapmanStaff \with { stickTuning = \stickTwelveStringClassic \stickMelody } \melody
 ```
 
+Fret numbers follow the staff's side (above a melody staff, below a bass
+staff). To put them on the other side, for example between two staves, set
+`stickFretDirection` to `#UP` or `#DOWN`; the string boxes stay on the side of
+their strings. (`stickSide` and `stickFretDirection` accept the same values:
+`#'melody`, `#'up` or `#UP` for up, and `#'bass`, `#'down` or `#DOWN` for down.)
+
+```lilypond
+\new ChapmanStickMelodyStaff \with { stickFretDirection = #DOWN } \melody
+```
+
 ---
 
 ## Tunings

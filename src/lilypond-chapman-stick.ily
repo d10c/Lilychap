@@ -87,6 +87,20 @@
 #(set-object-property! 'stk-open 'backend-type? list?)
 #(set-object-property! 'stk-open 'backend-doc "StaffTab: open-string semitones (from middle C), top string first")
 
+%% ---- sides ----------------------------------------------------------------
+%% `stickSide` and `stickFretDirection` take the same values: 'up, 'melody, UP
+%% or CENTER mean up; 'down, 'bass or DOWN mean down.  As with other directions,
+%% a number means up if it is not negative.
+#(define (stk-side? x)
+   (or (and (memq x '(up melody down bass)) #t) (real? x)))
+
+%% -> UP or DOWN, or #f if X is not a side.
+#(define (stk-side->dir x)
+   (cond ((memq x '(up melody)) UP)
+         ((memq x '(down bass)) DOWN)
+         ((real? x) (if (< x 0) DOWN UP))
+         (else #f)))
+
 %% ---- custom CONTEXT properties -------------------------------------------
 %% Register these so \with { stickTuning = ... } / { stickSide = ... } are
 %% accepted (an unregistered context property is rejected with a warning).
@@ -106,8 +120,10 @@
          '(all-translation-properties all-user-translation-properties))))
     (list (list 'stickTuning scheme?
                 "StaffTab: this staff/group's tuning (a \\stick... struct, SPN pitch pair, or side list)")
-          (list 'stickSide symbol?
-                "StaffTab: which half this staff is -- 'up (melody) or 'down (bass)")
+          (list 'stickSide stk-side?
+                "StaffTab: which half this staff is: 'melody (or 'up, UP) or 'bass (or 'down, DOWN)")
+          (list 'stickFretDirection stk-side?
+                "StaffTab: whether to place fret numbers above (UP) or below (DOWN) the staff (default: from stickSide)")
           (list 'stickAutoFret boolean?
                 "StaffTab: derive a missing FRET from string + pitch (default #f)")
           (list 'stickAutoString boolean?
@@ -352,13 +368,13 @@
 
 %% Resolve this staff's StaffTab config from context properties `stickTuning`
 %% (inherited from the enclosing ChapmanStickStaff, or set on the staff) and
-%% `stickSide` ('up = melody, 'down = bass).  -> (count up? opens labels), #f if
+%% `stickSide` (melody or bass, see stk-side?).  -> (count up? opens labels), #f if
 %% not a configured Stick staff.
 #(define (stk-context-config context)
    (let ((tuning (ly:context-property context 'stickTuning #f))
-         (side   (ly:context-property context 'stickSide #f)))
-     (and tuning (memq side '(up down))
-          (let* ((up    (eq? side 'up))
+         (side   (stk-side->dir (ly:context-property context 'stickSide #f))))
+     (and tuning side
+          (let* ((up    (= side UP))
                  (names (stk-side-pitches tuning up)))
             (list (length names) up
                   (map stk-spn->semitone names)
@@ -451,8 +467,14 @@
 %% ---- fret label engraver -------------------------------------------------
 %% Each timestep, collect the noteheads carrying a fret, order them by STRING --
 %% top string (1) first, matching the tuning's top->bottom definition -- and emit
-%% ONE TextScript ("5.5.7") anchored to their note column.  Direction (above the
-%% melody staff / below the bass staff) follows the `stickSide` context property.
+%% ONE TextScript ("5.5.7") anchored to their note column.  Direction is the
+%% `stickFretDirection` context property if set, otherwise from `stickSide`
+%% (above the melody staff, below the bass staff).
+#(define (stk-fret-direction context)
+   (or (stk-side->dir (ly:context-property context 'stickFretDirection #f))
+       (stk-side->dir (ly:context-property context 'stickSide #f))
+       UP))
+
 #(define (Stk_fret_engraver context)
    ;; render a fret value: 0 is the Stick's open position, shown "X" (frets read
    ;; X, 1, 2, 3, ...); every other value prints as its number.
@@ -478,8 +500,7 @@
                   (nh     (car sorted))                 ; head on the top string
                   (col    (ly:grob-parent nh X))        ; its NoteColumn
                   (label  (ly:engraver-make-grob engraver 'TextScript nh))
-                  (d      (if (eq? (ly:context-property context 'stickSide 'up) 'down)
-                              DOWN UP)))
+                  (d      (stk-fret-direction context)))
              (ly:grob-set-property! label 'text (make-simple-markup txt))
              (ly:grob-set-property! label 'direction d)
              ;; A touch smaller than melody text: fret numbers read as annotations,
