@@ -554,8 +554,9 @@ stickStaffBehaviour = \with {
   \override Fingering.stencil = ##f
 }
 
-%% Three single staves, all \alias Staff (so they nest in StaffGroup / PianoStaff
-%% / your own layout and take any \with overrides):
+%% Three single staves, all \alias Staff, and accepted wherever a Staff is (so
+%% they nest in StaffGroup / PianoStaff / GrandStaff / your own layout and take
+%% any \with overrides):
 %%   ChapmanStickMelodyStaff / ChapmanStickBassStaff -- the melody / bass half with
 %%     the side baked in; just hand it music, no \stickMelody / \stickBass needed.
 %%   ChapmanStaff -- generic; YOU pick the side with \stickMelody / \stickBass (for
@@ -596,13 +597,12 @@ stickStaffBehaviour = \with {
     \override SystemStartBrace.stencil = ##f
     systemStartDelimiter = #'SystemStartBar
   }
-  \context {
-    \Score
-    \accepts ChapmanStaff
-    \accepts ChapmanStickMelodyStaff
-    \accepts ChapmanStickBassStaff
-    \accepts ChapmanStickStaff
-  }
+  %% \alias does not make a parent accept a context: without these, LilyPond
+  %% cannot create the staff inside a GrandStaff or StaffGroup.
+  \inherit-acceptability ChapmanStaff Staff
+  \inherit-acceptability ChapmanStickMelodyStaff Staff
+  \inherit-acceptability ChapmanStickBassStaff Staff
+  \inherit-acceptability ChapmanStickStaff PianoStaff
 }
 
 %% Fret numbers hang BELOW the bass staff and ABOVE the melody staff, so between

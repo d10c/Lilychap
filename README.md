@@ -231,9 +231,10 @@ bass = \fixed c, {
 ## Staves
 
 The library gives you a grand-staff group and three single staves. Every staff
-`\alias`es `Staff`, so they behave like ordinary staves. They nest in
-`StaffGroup` / `PianoStaff` / your own layout, take any `\with` overrides, and
-work on their own.
+`\alias`es `Staff` and is accepted wherever a `Staff` is, so they behave like
+ordinary staves. They nest in `StaffGroup` / `PianoStaff` / `GrandStaff` / your
+own layout, take any `\with` overrides, and work on their own.
+`ChapmanStickStaff` is accepted wherever a `PianoStaff` is.
 
 | Context | Use |
 |---|---|
