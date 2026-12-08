@@ -59,6 +59,9 @@
 %% ============================================================================
 
 
+%% define-record-type is SRFI-9; LilyPond's Guile doesn't import it by default.
+#(use-modules (srfi srfi-9))
+
 %% ---- string number -> staff line ----------------------------------------
 %% Staff lines are at staff-positions 4, 2, 0, -2, -4 (top -> bottom).  With
 %% the usual 5 strings/staff, string 1 = top line ... string 5 = bottom line.
@@ -123,7 +126,7 @@
           (list 'stickSide stk-side?
                 "StaffTab: which half this staff is: 'melody (or 'up, UP) or 'bass (or 'down, DOWN)")
           (list 'stickFretDirection stk-side?
-                "StaffTab: whether to place fret numbers above (UP) or below (DOWN) the staff (default: from stickSide)")
+                "StaffTab: whether to place fret numbers above (UP) or below (DOWN) the staff (default: from stickSide); in a staff group, also CENTER (the default)")
           (list 'stickAutoFret boolean?
                 "StaffTab: derive a missing FRET from string + pitch (default #f)")
           (list 'stickAutoString boolean?
@@ -475,59 +478,249 @@
        (stk-side->dir (ly:context-property context 'stickSide #f))
        UP))
 
-#(define (Stk_fret_engraver context)
-   ;; render a fret value: 0 is the Stick's open position, shown "X" (frets read
-   ;; X, 1, 2, 3, ...); every other value prints as its number.
-   (define (fret->string f) (if (= f 0) "X" (number->string f)))
-   ;; string number of a fretted head, for TOP-STRING -> BOTTOM-STRING ordering;
-   ;; by now the string is set (explicit or derived); an unresolved one sorts last.
-   (define (head-string h)
-     (let ((s (ly:grob-property h 'stk-string #f))) (if (integer? s) s 1000)))
-   (let ((heads '()))
+%% 0 is the Stick's open position, shown "X" (frets read X, 1, 2, 3, ...);
+%% every other fret prints as its number.
+#(define (stk-fret->string f) (if (= f 0) "X" (number->string f)))
+
+%% Sorts (NoteHead . side) pairs into reading order: melody strings before bass
+%% strings, each from the top string down.  A head whose string is unresolved
+%% goes last on its side.
+#(define (stk-fret-sort entries)
+   (define (key e)
+     (let ((s (ly:grob-property (car e) 'stk-string #f)))
+       (+ (if (eqv? (cdr e) DOWN) 1000 0) (if (integer? s) s 999))))
+   (sort entries (lambda (a b) (< (key a) (key b)))))
+
+%% The fret numbers of a list of fretted (NoteHead . side) pairs, joined with dots.
+#(define (stk-fret-text sorted)
+   (string-join
+    (map (lambda (e) (stk-fret->string (ly:grob-property (car e) 'stk-fret)))
+         sorted)
+    "."))
+
+%% Makes a row of fret numbers in ENGRAVER's staff, hung on the staff's
+%% VerticalAxisGroup VAG.  SORTED is a promise of the fretted (NoteHead . side)
+%% pairs in reading order; it is forced at layout time, so a group's row can
+%% include frets that other staves set after this staff made the row.  The
+%% row is centered on the first of them.  CAUSE is any of the noteheads.
+#(define (stk-make-fret-row engraver cause vag sorted)
+   (let ((label (ly:engraver-make-grob engraver 'TextScript cause))
+         (col   (ly:grob-parent cause X)))     ; its NoteColumn
+     (ly:grob-set-property! label 'text
+       (lambda (g) (make-simple-markup (stk-fret-text (force sorted)))))
+     ;; A touch smaller than melody text: fret numbers read as annotations,
+     ;; and the narrower glyphs reduce collisions between adjacent labels.
+     (ly:grob-set-property! label 'font-size -2.5)
+     ;; Centre the label's INK on the notehead's centre, both measured in
+     ;; the NoteColumn frame.  We compute the offset ourselves (target
+     ;; minus half the label's own width) because setting X-offset to a
+     ;; custom callback bypasses the self-alignment-X machinery.  In a
+     ;; group, the head can be in another staff's NoteColumn, so measure
+     ;; through their common refpoint (the PaperColumn).
+     (ly:grob-set-parent! label X col)
+     (ly:grob-set-parent! label Y vag)
+     (ly:grob-set-property! label 'X-offset
+       (lambda (lbl)
+         (let* ((head (car (car (force sorted))))
+                (ref  (ly:grob-common-refpoint head col X)))
+           (- (interval-center (ly:grob-extent head ref X))
+              (ly:grob-relative-coordinate col ref X)
+              (interval-center (ly:grob-extent lbl lbl X))))))
+     ;; Let the label FLOAT just past the notes (outside-staff): this
+     ;; auto-clears the staff and any ledger notes, reserves vertical
+     ;; space so consecutive systems get a small gap only where a fret
+     ;; row exists, and needs no fragile staff-position math (which isn't
+     ;; available this early anyway).  staff-padding sets the baseline
+     ;; distance from the staff: it must clear the tallest STEM under the
+     ;; row, otherwise stems poke above it and the numbers stagger note by
+     ;; note instead of reading as one straight row.  (Raise it if a
+     ;; high-stem passage still staggers; lower it to sit closer.)
+     (ly:grob-set-property! label 'outside-staff-priority 350)
+     (ly:grob-set-property! label 'staff-padding 3.5)
+     label))
+
+%% ---- fret rows of a staff group -------------------------------------------
+%% Stk_fret_engraver also works in a staff group (GrandStaff, StaffGroup, ...)
+%% around Chapman staves.  There it prints the fret numbers of all the group's
+%% staves in ONE row, as if all the notes were on one staff: melody strings
+%% first, then bass strings, each from the top string down, joined with dots.
+%% The group's `stickFretDirection` places the row among the staves shown in a
+%% system (\RemoveEmptyStaves may remove some): UP above the first, DOWN below
+%% the last, CENTER (the default) between the first two.  If only one staff is
+%% shown, CENTER reads as UP, as on a single staff.
+%%
+%% Each staff's engraver makes a candidate row every timestep, and once the
+%% systems are known, one candidate per timestep is kept.  The rows are made by
+%% the staves, not the group, so that each row belongs to its staff's
+%% VerticalAxisGroup like any other script: a grob made in the group and added
+%% to a staff's VerticalAxisGroup sends the vertical spacing into endless
+%% recursion.  Fret numbers are only known once every staff has finished the
+%% timestep, so the text is computed at layout time.
+
+%% A group's fret column: its fret numbers at one moment.  HEADS are the
+%% noteheads of its staves as (NoteHead . side) pairs; CANDIDATES are the
+%% candidate rows as (index . TextScript) pairs; SORTED is a promise of the
+%% fretted heads in reading order; PICKED? is set once a row is kept.
+#(define-record-type <stk-fret-column>
+   (stk-make-fret-column* heads candidates sorted picked?)
+   stk-fret-column?
+   (heads      stk-fret-column-heads      stk-fret-column-heads-set!)
+   (candidates stk-fret-column-candidates stk-fret-column-candidates-set!)
+   (sorted     stk-fret-column-sorted)
+   (picked?    stk-fret-column-picked?    stk-fret-column-picked?-set!))
+
+#(define (stk-make-fret-column)
+   (letrec ((fc (stk-make-fret-column*
+                 '() '()
+                 (delay (stk-fret-sort
+                         (filter (lambda (e)
+                                   (integer? (ly:grob-property (car e) 'stk-fret #f)))
+                                 (stk-fret-column-heads fc))))
+                 #f)))
+     fc))
+
+%% A group's state: STAVES counts the staves that joined it; COLUMN is the
+%% fret column of the current timestep.
+#(define-record-type <stk-group>
+   (stk-make-group staves column)
+   stk-group?
+   (staves stk-group-staves stk-group-staves-set!)
+   (column stk-group-column stk-group-column-set!))
+
+%% group context -> its <stk-group>.
+#(define stk-fret-groups (make-weak-key-hash-table))
+
+%% The nearest enclosing context with a group Stk_fret_engraver, or #f.
+#(define (stk-fret-group context)
+   (let ((c (ly:context-parent context)))
+     (and (ly:context? c)
+          (if (hashq-ref stk-fret-groups c) c (stk-fret-group c)))))
+
+%% Adds a staff to GROUP; returns its index, which orders the staves from the
+%% top down (in order of creation).
+#(define (stk-fret-group-join! group)
+   (let* ((g (hashq-ref stk-fret-groups group))
+          (i (stk-group-staves g)))
+     (stk-group-staves-set! g (+ i 1))
+     i))
+
+%% A group's direction keeps CENTER, which a staff reads as UP.
+#(define (stk-group-fret-direction group)
+   (let ((d (ly:context-property group 'stickFretDirection #f)))
+     (if (or (not d) (eqv? d CENTER))
+         CENTER
+         (stk-side->dir d))))
+
+%% Whether ROW's staff is shown in ROW's system.  This settles
+%% \RemoveEmptyStaves for the staff first; a removed staff takes its rows with it.
+#(define (stk-row-shown? row)
+   (ly:hara-kiri-group-spanner::force-hara-kiri-callback (ly:grob-parent row Y))
+   (grob::is-live? row))
+
+%% Keeps the candidate row that DIR picks among the staves shown in the system,
+%% points it in the right direction, and removes the other candidates.  Called
+%% after line breaking; the first call does the work for the whole column.
+#(define (stk-pick-group-row! fc dir)
+   (unless (stk-fret-column-picked? fc)
+     (stk-fret-column-picked?-set! fc #t)
+     (let* ((rows  (sort (stk-fret-column-candidates fc)
+                         (lambda (a b) (< (car a) (car b)))))
+            (shown (filter (lambda (r) (stk-row-shown? (cdr r))) rows))
+            (keep  (cond ((null? (force (stk-fret-column-sorted fc))) #f)
+                         ((null? shown) #f)
+                         ((= dir DOWN) (last shown))
+                         (else (car shown)))))
+       (for-each (lambda (r) (unless (eq? r keep) (ly:grob-suicide! (cdr r))))
+                 rows)
+       (when keep
+         (ly:grob-set-property! (cdr keep) 'direction
+           (cond ((not (= dir CENTER)) dir)
+                 ((pair? (cdr shown)) DOWN)    ; between the first two staves
+                 (else UP)))))))
+
+%% Makes the candidate row of STAFF, the INDEXth staff of GROUP, at the end of
+%% a timestep.
+#(define (stk-make-group-row engraver staff vag index group)
+   (let ((fc (stk-group-column (hashq-ref stk-fret-groups group))))
+     (when (pair? (stk-fret-column-heads fc))
+       (let ((label (stk-make-fret-row engraver (car (car (stk-fret-column-heads fc)))
+                                       vag (stk-fret-column-sorted fc)))
+             (dir   (stk-group-fret-direction group)))
+         ;; full size even on a smaller staff: cancel the staff's fontSize,
+         ;; which Font_size_engraver adds on
+         (ly:grob-set-property! label 'font-size
+           (- -2.5 (ly:context-property staff 'fontSize 0)))
+         (stk-fret-column-candidates-set!
+          fc (cons (cons index label) (stk-fret-column-candidates fc)))
+         (ly:grob-set-property! label 'after-line-breaking
+           (lambda (g) (stk-pick-group-row! fc dir)))))))
+
+%% The group's half of Stk_fret_engraver: collects the noteheads of the timestep.
+#(define (stk-group-fret-engraver context)
+   (let ((g (stk-make-group 0 (stk-make-fret-column))))
+     (hashq-set! stk-fret-groups context g)
      (make-engraver
+      ((start-translation-timestep engraver)
+       ;; Start a new fret column for this timestep's row.
+       (stk-group-column-set! g (stk-make-fret-column)))
       (acknowledgers
        ((note-head-interface engraver grob source-engraver)
+        ;; Collect the noteheads of the group's Chapman staves, with their side.
+        (let* ((staff (ly:context-find (ly:translator-context source-engraver) 'Staff))
+               (side  (and staff (stk-side->dir (ly:context-property staff 'stickSide #f))))
+               (fc    (stk-group-column g)))
+          (when side
+            (stk-fret-column-heads-set!
+             fc (cons (cons grob side) (stk-fret-column-heads fc))))))))))
+
+%% The staff's half of Stk_fret_engraver: makes the rows.
+#(define (stk-staff-fret-engraver context)
+   (let ((group #f) (index #f) (vag #f) (heads '()))
+     (make-engraver
+      ((initialize engraver)
+       ;; Join the enclosing group's row, if any, as a staff with a side.
+       (set! group (stk-fret-group context))
+       (when (and group (stk-side? (ly:context-property context 'stickSide #f)))
+         (set! index (stk-fret-group-join! group))))
+      (acknowledgers
+       ((axis-group-interface engraver grob source-engraver)
+        ;; Remember the staff's VerticalAxisGroup, to hang the rows on.
+        (when (eq? (grob::name grob) 'VerticalAxisGroup)
+          (set! vag grob)))
+       ((note-head-interface engraver grob source-engraver)
+        ;; Collect the staff's noteheads in this timestep.
         (set! heads (cons grob heads))))
       ((stop-translation-timestep engraver)
-       (let ((fretted (filter (lambda (h) (ly:grob-property h 'stk-fret #f)) heads)))
-         (when (pair? fretted)
-           (let* ((sorted (sort fretted
-                            (lambda (a b) (< (head-string a)
-                                             (head-string b)))))
-                  (txt    (string-join
-                            (map (lambda (h) (fret->string (ly:grob-property h 'stk-fret)))
-                                 sorted) "."))
-                  (nh     (car sorted))                 ; head on the top string
-                  (col    (ly:grob-parent nh X))        ; its NoteColumn
-                  (label  (ly:engraver-make-grob engraver 'TextScript nh))
-                  (d      (stk-fret-direction context)))
-             (ly:grob-set-property! label 'text (make-simple-markup txt))
-             (ly:grob-set-property! label 'direction d)
-             ;; A touch smaller than melody text: fret numbers read as annotations,
-             ;; and the narrower glyphs reduce collisions between adjacent labels.
-             (ly:grob-set-property! label 'font-size -2.5)
-             ;; Centre the label's INK on the notehead's centre, both measured in
-             ;; the NoteColumn frame.  We compute the offset ourselves (target
-             ;; minus half the label's own width) because setting X-offset to a
-             ;; custom callback bypasses the self-alignment-X machinery.
-             (ly:grob-set-parent! label X col)
-             (ly:grob-set-parent! label Y (ly:grob-parent nh Y))
-             (ly:grob-set-property! label 'X-offset
-               (lambda (lbl)
-                 (- (interval-center (ly:grob-extent nh col X))
-                    (interval-center (ly:grob-extent lbl lbl X)))))
-             ;; Let the label FLOAT just past the notes (outside-staff): this
-             ;; auto-clears the staff and any ledger notes, reserves vertical
-             ;; space so consecutive systems get a small gap only where a fret
-             ;; row exists, and needs no fragile staff-position math (which isn't
-             ;; available this early anyway).  staff-padding sets the baseline
-             ;; distance from the staff: it must clear the tallest STEM under the
-             ;; row, otherwise stems poke above it and the numbers stagger note by
-             ;; note instead of reading as one straight row.  (Raise it if a
-             ;; high-stem passage still staggers; lower it to sit closer.)
-             (ly:grob-set-property! label 'outside-staff-priority 350)
-             (ly:grob-set-property! label 'staff-padding 3.5))))
+       ;; Make this timestep's row: a candidate for the group's row in a
+       ;; group, otherwise the staff's own row of its fretted heads.
+       (cond
+        (index
+         (stk-make-group-row engraver context vag index group))
+        ((not group)
+         (let ((fretted (filter (lambda (h) (integer? (ly:grob-property h 'stk-fret #f)))
+                                heads)))
+           (when (pair? fretted)
+             (let ((label (stk-make-fret-row
+                           engraver (car fretted) vag
+                           (delay (stk-fret-sort (map (lambda (h) (cons h UP)) fretted))))))
+               (ly:grob-set-property! label 'direction (stk-fret-direction context)))))))
        (set! heads '())))))
+
+%% In a staff, print the fret numbers of the staff; in a staff group, those of
+%% all its staves (see above).
+#(define (Stk_fret_engraver context)
+   (if (eq? (ly:context-find context 'Staff) context)
+       (stk-staff-fret-engraver context)
+       (stk-group-fret-engraver context)))
+
+#(ly:register-translator
+  Stk_fret_engraver 'Stk_fret_engraver
+  '((grobs-created . (TextScript))
+    (events-accepted . ())
+    (properties-read . (stickFretDirection stickSide fontSize))
+    (properties-written . ())
+    (description . "StaffTab: print fret numbers above or below a Chapman
+staff, or in one row for the Chapman staves of a staff group.")))
 
 %% ---- per-line string labels (printed to the left of each clef) ----------
 %% Each label is pinned to an ABSOLUTE height in staff-spaces from the middle
@@ -648,8 +841,6 @@ stickStaffBehaviour = \with {
 %% and bass open-string lists, so each \stick... variable (and any you build with
 %% \makeStickTuning) carries its own name.  Field access is via the generated
 %% accessors -- stk-tuning-name / -melody / -bass -- Scheme has no dot syntax.
-%% define-record-type is SRFI-9; LilyPond's Guile doesn't import it by default.
-#(use-modules (srfi srfi-9))
 #(define-record-type <stk-tuning>
    (make-stk-tuning name melody bass)
    stk-tuning?

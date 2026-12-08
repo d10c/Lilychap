@@ -284,6 +284,23 @@ their strings. (`stickSide` and `stickFretDirection` accept the same values:
 \new ChapmanStickMelodyStaff \with { stickFretDirection = #DOWN } \melody
 ```
 
+Two staves can also share one row of fret numbers, as if all their notes were
+on one staff: add `\consists Stk_fret_engraver` to a staff group (`GrandStaff`,
+`StaffGroup`, `ChapmanStickStaff`, ...) around them, e.g. a staff and a smaller
+staff for part of its range. The row lists the melody strings, then the bass
+strings, each from the top string down, joined with dots. The group's
+`stickFretDirection` places it among the staves shown in each system (for
+example, `\RemoveEmptyStaves` may remove some): `#CENTER` (the default) between
+the first two, `#UP` above the first, `#DOWN` below the last. If only one staff
+is shown, `#CENTER` puts the row above it, as on a single staff.
+
+```lilypond
+\new GrandStaff \with { \consists Stk_fret_engraver } <<
+  \new ChapmanStickBassStaff \with { \magnifyStaff #(magstep -2) } { \clef "treble_8" \upperBass }
+  \new ChapmanStickBassStaff \lowerBass
+>>
+```
+
 ---
 
 ## Tunings
