@@ -636,7 +636,34 @@
          (ly:grob-set-property! (cdr keep) 'direction
            (cond ((not (= dir CENTER)) dir)
                  ((pair? (cdr shown)) DOWN)    ; between the first two staves
-                 (else UP)))))))
+                 (else UP)))
+         ;; Between two staves, the row floats below the first like any other
+         ;; script, which reserves its space; at output it moves to the middle
+         ;; of the gap, so that every row of the system is on one line.
+         (when (and (= dir CENTER) (pair? (cdr shown)))
+           (ly:grob-set-property! (cdr keep) 'extra-offset
+             (lambda (row)
+               (stk-row-midway-offset row (ly:grob-parent (cdr (cadr shown)) Y)))))))))
+
+%% The StaffSymbol of a staff's VerticalAxisGroup VAG, or #f.
+#(define (stk-vag-staff-symbol vag)
+   (find (lambda (g) (grob::has-interface g 'staff-symbol-interface))
+         (ly:grob-array->list (ly:grob-object vag 'elements))))
+
+%% The extra-offset that centres ROW, below its staff, between that staff and
+%% the staff of the VerticalAxisGroup BELOW.  extra-offset is in the row's own
+%% staff spaces.
+#(define (stk-row-midway-offset row below)
+   (let ((sys   (ly:grob-system row))
+         (upper (stk-vag-staff-symbol (ly:grob-parent row Y)))
+         (lower (stk-vag-staff-symbol below)))
+     (if (and sys upper lower)
+         (cons 0
+               (/ (- (* 0.5 (+ (car (ly:grob-extent upper sys Y))
+                               (cdr (ly:grob-extent lower sys Y))))
+                     (interval-center (ly:grob-extent row sys Y)))
+                  (ly:staff-symbol-staff-space row)))
+         '(0 . 0))))
 
 %% Makes the candidate row of STAFF, the INDEXth staff of GROUP, at the end of
 %% a timestep.
