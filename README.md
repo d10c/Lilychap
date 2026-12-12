@@ -106,6 +106,7 @@ Pitches, fingers, and String use standard Lilypond notation (see [pitches](https
 | `c` | C note (specifically C3), with no extra information | ![](docs/images/expressions/plain.png)
 | `c\1 c\2 c\3 c\4 c\5 c\6` | on **string 1,2,3,4**, draws string indicator box on line 3 from the top. | ![](docs/images/expressions/string_indicators.png)
 | `c4-1 c-2 c-3 c-4 c2-1 c-2 c-3 c-4` | **finger 1 (index), 2 (middle), 3 (ring), 4 (pinky)**  sets notehead to circle, diamond, triangle, square | ![](docs/images/expressions/finger_indicators.png)
+| `c4-0 c2-0` | **thumb (0)** sets the notehead to a downward triangle (not part of the original StaffTab materials) | |
 | `c\fr12 c\fr 5` | **fret 12, fret 5**. Fret numbers placed above(melody) / below (bass) the staff. Note that space is allowed between `\fr` and the fret number | ![](docs/images/expressions/fret_indicators.png)
 | `c\fr X` or `c\fr0` | the "X" fret; `\fr X` and `\fr0` are equivalent. Spelling it "X" rather than "0" requires a space between `\fr` and `X` though | ![](docs/images/expressions/fret_x_indicator.png)
 | `c\5-1\fr7` | set the string, finger and fret at the same time. Order doesn't matter. `c-1\5\fr7` and `c\fr7-1\5` etc are equivalent | ![](docs/images/expressions/all_indicators.png)

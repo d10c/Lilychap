@@ -40,7 +40,7 @@
 %%   Whole passage: \onString 6 { a b c }   put a run of notes on one string
 %%
 %% Every staff line is labelled with its open-string pitch.  On a Chapman staff
-%% \1..\6 and -1..-4 REPLACE LilyPond's usual string-number / fingering marks
+%% \1..\6 and -0..-4 REPLACE LilyPond's usual string-number / fingering marks
 %% (the plain circled number / digit is suppressed).
 %%
 %% STAVES -- make Stick staves like any other; declare the tuning ONCE on the
@@ -190,6 +190,7 @@
 #(define stk-circle-r-filled 0.48)   % filled circle (short notes)
 #(define stk-circle-r-open   0.5)    % open ring (half/whole notes)
 #(define stk-diamond-r       0.56)   % diamond half-diagonal; >0.5 clears the lines
+#(define stk-thumb-r         0.6)    % thumb triangle half-width (the top edge)
 
 %% The sizes above are for a normal-size staff.  This scale (fontSize included)
 %% resizes the drawn heads and string boxes along with the font-glyph heads
@@ -227,6 +228,22 @@
      (ly:stencil-translate-axis (ly:stencil-scale dia mag mag)
                                 (stk-head-center grob) X)))
 
+%% A downward TRIANGLE notehead (thumb): the ring finger's triangle upside
+%% down, its flat top edge on the top of the space and its point on the bottom.
+%% Filled for short notes, an outline for half/whole; centred like the circle.
+#(define (stk-thumb-head grob)
+   (let* ((mag    (stk-font-mag grob))
+          (filled (>= (ly:grob-property grob 'duration-log 2) 2))
+          (r      stk-thumb-r)
+          (h      0.5)
+          (tri    (grob-interpret-markup grob
+                    (if filled
+                        #{ \markup \polygon #(list (cons (- r) h) (cons r h) (cons 0 (- h))) #}
+                        #{ \markup \path #0.13 #(list (list 'moveto (- r) h) (list 'lineto r h)
+                                                      (list 'lineto 0 (- h)) (list 'closepath)) #}))))
+     (ly:stencil-translate-axis (ly:stencil-scale tri mag mag)
+                                (stk-head-center grob) X)))
+
 %% Where the stem meets our circle / diamond.  The head REPORTS a standard
 %% notehead's width (for spacing), but our ink is narrower -- so attaching at the
 %% extreme edge (+/-1) leaves a gap between stem and shape.  Attach at the INK
@@ -239,12 +256,15 @@
           (filled (>= (ly:grob-property grob 'duration-log 2) 2))
           (r      (* (stk-font-mag grob)
                      (cond ((eq? style 'stk-diamond) stk-diamond-r)
+                           ((eq? style 'stk-thumb) stk-thumb-r)
                            (filled stk-circle-r-filled)
                            (else stk-circle-r-open))))
           (ext    (ly:stencil-extent
                     (ly:font-get-glyph (ly:grob-default-font grob) "noteheads.s2") X))
-          (frac   (min 1.0 (/ r (/ (- (cdr ext) (car ext)) 2.0)))))
-     (if (< dir 0) (cons (- frac) 0.0) (cons frac 0.0))))
+          (frac   (min 1.0 (/ r (/ (- (cdr ext) (car ext)) 2.0))))
+          ;; the thumb triangle is widest at its top, so its stems meet the corners
+          (y      (if (eq? style 'stk-thumb) 0.9 0.0)))
+     (if (< dir 0) (cons (- frac) y) (cons frac y))))
 
 %% A hollow (outlined, transparent inside) string-marker box that sits ON TOP
 %% of string line <n>.  Drawn from four thin filled edges so the inside stays
@@ -300,7 +320,7 @@
 %% the notehead and fanned out by fret within a chord (see stk-box-xoffset).
 %% Plain notes (no string/finger) have style unset and no stk-string, so render
 %% normally.
-%% The string number (\1..\6 -> stk-string) and finger (-1..-4 -> style) that a
+%% The string number (\1..\6 -> stk-string) and finger (-0..-4 -> style) that a
 %% note may carry are folded into these grob properties EARLY by
 %% Stk_input_engraver, so here we just read the properties back.
 #(define (stk-note-stencil grob)
@@ -308,8 +328,9 @@
           (n     (ly:grob-property grob 'stk-string #f))
           (raw   (cond ((eq? style 'circle)      (stk-circle-head grob))
                        ((eq? style 'stk-diamond) (stk-diamond-head grob))
+                       ((eq? style 'stk-thumb)   (stk-thumb-head grob))
                        (else                     (ly:note-head::print grob)))))
-     (if (or n (memq style '(circle stk-diamond doThin laThin)))
+     (if (or n (memq style '(circle stk-diamond doThin laThin stk-thumb)))
          ;; Normalise every StaffTab head to a standard notehead's footprint:
          ;; center the ink on the standard glyph's centre AND report the standard
          ;; glyph's X-extent, so the note column / stem position all four shapes
@@ -328,37 +349,40 @@
                head))
          raw)))
 
-%% ---- \1..\6 / -1..-4 reader ----------------------------------------------
-%% LilyPond's own string-number (\1..\6) and fingering (-1..-4) post-events ride
+%% ---- \1..\6 / -0..-4 reader ---------------------------------------------
+%% LilyPond's own string-number (\1..\6) and fingering (-0..-4) post-events ride
 %% along in each note's `articulations`.  This Staff-level engraver reads them
 %% off every note head as it is acknowledged -- the same point (and the same way)
 %% LilyPond's New_fingering_engraver does, which is more reliable than reading
 %% them back at stencil time -- and folds them into our grob properties:
 %%   string-number -> NoteHead.stk-string  (drives the string bar)
-%%   fingering digit -> NoteHead.style      (1 circle, 2 diamond, 3 tri, 4 sq)
+%%   fingering digit -> NoteHead.style      (0 down triangle, 1 circle,
+%%                                           2 diamond, 3 triangle, 4 square)
 %% We only fill in a property still at its default, so an explicit override on a
 %% note would win.
-%% Apply a fingering digit (1..4) to a note head as a StaffTab shape, unless the
+%% Apply a fingering digit (0..4) to a note head as a StaffTab shape, unless the
 %% head already carries an explicit style.
 #(define (stk-shape-head! head digit)
-   ;; a fingering digit/letter (1..4 or i/m/a/c) -> the notehead style the stencil
-   ;; draws (letters kept as aliases in case a caller uses them).
+   ;; a fingering digit/letter (0..4, or t/i/m/a/c with p and x as in LilyPond's
+   ;; StrokeFinger p i m a x) -> the notehead style the stencil draws (letters
+   ;; kept as aliases in case a caller uses them).
    (define (finger-style ch)
-     (case ch ((#\i #\1) 'circle)          ; index  1
+     (case ch ((#\t #\p #\0) 'stk-thumb)       ; thumb  0  (downward triangle)
+              ((#\i #\1) 'circle)          ; index  1
               ((#\m #\2) 'stk-diamond)     ; middle 2  (square-on-corner diamond)
               ((#\a #\3) 'doThin)          ; ring   3
-              ((#\c #\4) 'laThin)          ; little 4
+              ((#\c #\x #\4) 'laThin)          ; little 4
               (else 'default)))
    (when (and (integer? digit) (ly:grob? head)
               (eq? 'default (ly:grob-property head 'style 'default)))
      (let ((sty (finger-style (integer->char (+ 48 digit)))))
        (unless (eq? sty 'default)
          (ly:grob-set-property! head 'style sty)
-         (when (memq sty '(circle stk-diamond))
+         (when (memq sty '(circle stk-diamond stk-thumb))
            (ly:grob-set-property! head 'stem-attachment stk-circle-stem-attachment))))))
 
 %% Apply a "fingering" grob to a note head.  A \fr postfix rides in as a hidden
-%% fingering carrying an stk-fret property -> set the head's fret; a real -1..-4
+%% fingering carrying an stk-fret property -> set the head's fret; a real -0..-4
 %% fingering has only a digit -> set the head's shape.  (An explicit value on the
 %% head wins in either case.)
 #(define (stk-finger-apply! fg head)
@@ -441,7 +465,7 @@
                             (not (number? (ly:grob-property grob 'stk-string #f))))
                    (ly:grob-set-property! grob 'stk-string sn))))
              (ly:event-property ev 'articulations)))))
-       ;; A fingering (-1..-4) -- and a \fr postfix, which rides in as a hidden
+       ;; A fingering (-0..-4) -- and a \fr postfix, which rides in as a hidden
        ;; fingering -- is NOT in the note's articulations, but LilyPond still
        ;; makes a Fingering grob.  Collect them; at end of timestep resolve each
        ;; to its note head(s) (X-parent is the head in a chord, the whole
@@ -779,7 +803,7 @@ staff, or in one row for the Chapman staves of a staff group.")))
 %% notehead / label cosmetics), spliced into each staff context below so there is
 %% a single copy.
 stickStaffBehaviour = \with {
-  %% read \1..\6 / -1..-4 / \fr into stk-string / notehead style / stk-fret;
+  %% read \1..\6 / -0..-4 / \fr into stk-string / notehead style / stk-fret;
   %% consist the input reader BEFORE the fret engraver so a \fr fret (resolved at
   %% end of timestep) is in place when the fret label is emitted.
   \consists #Stk_input_engraver
@@ -787,10 +811,10 @@ stickStaffBehaviour = \with {
   \override InstrumentName.self-alignment-X = #RIGHT   % hug the clef
   \override InstrumentName.padding = #0.3
   %% Route EVERY notehead through our stencil (harmless for plain notes -- it
-  %% falls back to the default head) so a bare \1..\6 / -1..-4 still shapes it.
+  %% falls back to the default head) so a bare \1..\6 / -0..-4 still shapes it.
   \override NoteHead.stencil = #stk-note-stencil
   %% ...and hide LilyPond's built-in string-number circle and fingering digit:
-  %% \1..\6 and -1..-4 are repurposed as StaffTab string bars / head shapes.
+  %% \1..\6 and -0..-4 are repurposed as StaffTab string bars / head shapes.
   \override StringNumber.stencil = ##f
   \override Fingering.stencil = ##f
 }
@@ -976,7 +1000,7 @@ stickMelody = \with { stickSide = #'up }
 stickBass   = \with { stickSide = #'down }
 
 %% Spell a fret out EXPLICITLY as a lightweight POST-EVENT, alongside \1..\6 and
-%% -1..-4:  c'8\fr 7   (this wins over the derived value; needs no string).
+%% -0..-4:  c'8\fr 7   (this wins over the derived value; needs no string).
 %% Accepts a fret NUMBER or the open-position marker X (\fr X, any case; \fr 0
 %% works too) -- X is stored as fret 0, so both the derivation and the "X" label
 %% follow automatically.  It rides in as a hidden fingering carrying stk-fret,
