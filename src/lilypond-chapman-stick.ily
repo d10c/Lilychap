@@ -191,6 +191,7 @@
 #(define stk-circle-r-open   0.5)    % open ring (half/whole notes)
 #(define stk-diamond-r       0.56)   % diamond half-diagonal; >0.5 clears the lines
 #(define stk-thumb-r         0.6)    % thumb triangle half-width (the top edge)
+#(define stk-head-stroke     0.13)   % outline thickness of the open shapes
 
 %% The sizes above are for a normal-size staff.  This scale (fontSize included)
 %% resizes the drawn heads and string boxes along with the font-glyph heads
@@ -206,7 +207,7 @@
           (circ   (grob-interpret-markup grob
                     (if filled
                         #{ \markup \draw-circle #stk-circle-r-filled #0.0  ##t #}
-                        #{ \markup \draw-circle #stk-circle-r-open   #0.13 ##f #}))))
+                        #{ \markup \draw-circle #stk-circle-r-open   #stk-head-stroke ##f #}))))
      (ly:stencil-translate-axis (ly:stencil-scale circ mag mag)
                                 (stk-head-center grob) X)))
 
@@ -222,7 +223,7 @@
                     (if filled
                         #{ \markup \polygon #(list (cons 0 r) (cons r 0)
                                                    (cons 0 (- r)) (cons (- r) 0)) #}
-                        #{ \markup \path #0.13 #(list (list 'moveto 0 r) (list 'lineto r 0)
+                        #{ \markup \path #stk-head-stroke #(list (list 'moveto 0 r) (list 'lineto r 0)
                                                       (list 'lineto 0 (- r)) (list 'lineto (- r) 0)
                                                       (list 'closepath)) #}))))
      (ly:stencil-translate-axis (ly:stencil-scale dia mag mag)
@@ -239,7 +240,7 @@
           (tri    (grob-interpret-markup grob
                     (if filled
                         #{ \markup \polygon #(list (cons (- r) h) (cons r h) (cons 0 (- h))) #}
-                        #{ \markup \path #0.13 #(list (list 'moveto (- r) h) (list 'lineto r h)
+                        #{ \markup \path #stk-head-stroke #(list (list 'moveto (- r) h) (list 'lineto r h)
                                                       (list 'lineto 0 (- h)) (list 'closepath)) #}))))
      (ly:stencil-translate-axis (ly:stencil-scale tri mag mag)
                                 (stk-head-center grob) X)))
@@ -248,20 +249,23 @@
 %% notehead's width (for spacing), but our ink is narrower -- so attaching at the
 %% extreme edge (+/-1) leaves a gap between stem and shape.  Attach at the INK
 %% edge instead: (shape ink half-width) / (standard head half-width).  Right edge
-%% for an up-stem, left edge for a down-stem.
+%% for an up-stem, left edge for a down-stem.  The stem's outer edge goes there,
+%% so on an open shape it goes at the outer edge of the outline: the stem then
+%% covers the outline and leaves the inside of the shape clear.
 #(define (stk-circle-stem-attachment grob)
    (let* ((stem   (ly:grob-object grob 'stem))
           (dir    (if (ly:grob? stem) (ly:grob-property stem 'direction) UP))
           (style  (ly:grob-property grob 'style 'default))
           (filled (>= (ly:grob-property grob 'duration-log 2) 2))
           (r      (* (stk-font-mag grob)
-                     (cond ((eq? style 'stk-diamond) stk-diamond-r)
-                           ((eq? style 'stk-thumb) stk-thumb-r)
-                           (filled stk-circle-r-filled)
-                           (else stk-circle-r-open))))
+                     (+ (cond ((eq? style 'stk-diamond) stk-diamond-r)
+                              ((eq? style 'stk-thumb) stk-thumb-r)
+                              (filled stk-circle-r-filled)
+                              (else stk-circle-r-open))
+                        (if filled 0 (/ stk-head-stroke 2)))))
           (ext    (ly:stencil-extent
                     (ly:font-get-glyph (ly:grob-default-font grob) "noteheads.s2") X))
-          (frac   (min 1.0 (/ r (/ (- (cdr ext) (car ext)) 2.0))))
+          (frac   (/ r (/ (- (cdr ext) (car ext)) 2.0)))
           ;; the thumb triangle is widest at its top, so its stems meet the corners
           (y      (if (eq? style 'stk-thumb) 0.9 0.0)))
      (if (< dir 0) (cons (- frac) y) (cons frac y))))
