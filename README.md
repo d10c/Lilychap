@@ -302,6 +302,29 @@ is shown, `#CENTER` puts the row above it, as on a single staff.
 >>
 ```
 
+Each line of a Chapman staff is labelled, left of the clef, with the open
+string it stands for. `Stk_tuning_labels_engraver` prints the labels as the
+staff's `instrumentName`; the Chapman staves consist it. For a staff without
+labels, `\remove #Stk_tuning_labels_engraver` (or `\omit InstrumentName`); to
+label another staff that has `stickTuning` and `stickSide`, `\consists` it
+there. Its properties:
+
+| Property | Values | Default |
+|---|---|---|
+| `stickLabelStyle` | `'letter` (`F#`) or `'spn` (scientific pitch notation: `F♯` with a small octave number `3`) | `'letter` |
+| `stickLabelAlign` | how the names line up within the column: `#LEFT`, `#CENTER` or `#RIGHT` | `#RIGHT` |
+| `stickLabelColumnAlign` | line the column up with the other instrument names of the system by its `#LEFT` or `#RIGHT` edge or its `#CENTER` | unset (each column beside its own staff) |
+| `stickLabelPositions` | a procedure `(n count up)` giving the staff position of the label of string `n` of `count` (`up` is `#t` on the melody side), for a staff whose lines differ from a Chapman staff's | the Chapman staff lines |
+
+```lilypond
+\new ChapmanStickStaff \with {
+  stickTuning = \stickTwelveStringClassic
+  stickLabelStyle = #'spn
+  stickLabelAlign = #LEFT
+  stickLabelColumnAlign = #LEFT
+} << … >>
+```
+
 ---
 
 ## Tunings

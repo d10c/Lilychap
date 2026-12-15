@@ -127,6 +127,14 @@
                 "StaffTab: which half this staff is: 'melody (or 'up, UP) or 'bass (or 'down, DOWN)")
           (list 'stickFretDirection stk-side?
                 "StaffTab: whether to place fret numbers above (UP) or below (DOWN) the staff (default: from stickSide); in a staff group, also CENTER (the default)")
+          (list 'stickLabelStyle symbol?
+                "StaffTab: how Stk_tuning_labels_engraver names the open strings: 'letter (the letter and accidental, F#) or 'spn (scientific pitch notation, F#3, with a small octave number) (default 'letter)")
+          (list 'stickLabelAlign ly:dir?
+                "StaffTab: how the open-string names line up within their column: LEFT, CENTER or RIGHT (default RIGHT)")
+          (list 'stickLabelColumnAlign ly:dir?
+                "StaffTab: line up the label column with the other instrument names of the system by its LEFT or RIGHT edge or its CENTER (default: unset, each column beside its own staff)")
+          (list 'stickLabelPositions procedure?
+                "StaffTab: a procedure (N COUNT UP) giving the staff position of the label of string N of COUNT on the side UP (#t for melody); default: the lines of a Chapman staff")
           (list 'stickAutoFret boolean?
                 "StaffTab: derive a missing FRET from string + pitch (default #f)")
           (list 'stickAutoString boolean?
@@ -448,10 +456,7 @@
    (let ((cfg #f) (fingers '()) (heads '()))   ; cfg = (count up? opens labels)
      (make-engraver
       ((initialize engraver)
-       (set! cfg (stk-context-config context))
-       (when cfg     ; set the open-string LINE LABELS before InstrumentName is made
-         (ly:context-set-property! context 'instrumentName
-           (stk-names-markup (list-ref cfg 1) (list-ref cfg 3)))))
+       (set! cfg (stk-context-config context)))
       (acknowledgers
        ((note-head-interface engraver grob source-engraver)
         (set! heads (cons grob heads))
@@ -778,29 +783,119 @@
 staff, or in one row for the Chapman staves of a staff group.")))
 
 %% ---- per-line string labels (printed to the left of each clef) ----------
-%% Each label is pinned to an ABSOLUTE height in staff-spaces from the middle
-%% line:  +2 = top line, +1, 0 = middle, -1, -2 = bottom line.  Offsets are in
-%% staff-spaces (not font units), so \fontsize only resizes the letters -- it
-%% never shifts them off the lines.  \general-align centres each letter on its
-%% line (Y) and right-aligns them against the clef (X).
-#(define-markup-command (stk-staffline layout props y txt) (number? markup?)
-   (interpret-markup layout props
-     #{ \markup \translate #(cons 0.0 y)
-        \general-align #Y #CENTER \general-align #X #RIGHT #txt #}))
+%% The open strings in scientific pitch notation, as F♯ followed by a small
+%% octave number.  The rows are as tall as a letter, so nothing may leave the
+%% letter's height: the accidentals hang from the letter's top (scaled down if
+%% taller) and the octave number stands on its baseline.
+#(define-markup-command (stk-spn layout props spn) (string?)
+   (call-with-values (lambda () (stk-spn-split spn))
+     (lambda (name oct)
+       (let* ((stil   (lambda (m) (interpret-markup layout props m)))
+              (letter (stil (substring name 0 1)))
+              (top    (cdr (ly:stencil-extent letter Y)))
+              (fit    (lambda (s)
+                        ;; S scaled to the letter's height and hung from its top
+                        (let* ((ext (ly:stencil-extent s Y))
+                               (k   (min 1 (/ top (interval-length ext))))
+                               (s   (ly:stencil-scale s k k)))
+                          (ly:stencil-translate-axis
+                           s (- top (cdr (ly:stencil-extent s Y))) Y))))
+              (accs   (map (lambda (c)
+                             (fit (stil (make-fontsize-markup
+                                         -1 (if (eqv? c #\#)
+                                                (make-text-sharp-markup)
+                                                (make-text-flat-markup))))))
+                           (string->list (substring name 1))))
+              (digit  (stil (make-fontsize-markup -4 (number->string oct))))
+              (digit  (ly:stencil-translate-axis
+                       digit (- (car (ly:stencil-extent digit Y))) Y))
+              (row    (fold (lambda (s acc) (ly:stencil-combine-at-edge acc X RIGHT s 0.05))
+                            letter (append accs (list digit)))))
+         ;; the letter alone sets the height, so the row centres on it
+         (ly:make-stencil (ly:stencil-expr row)
+                          (ly:stencil-extent row X)
+                          (ly:stencil-extent letter Y))))))
 
-%% Build an open-string label column, one name per string, top line downward.
-%% `up` chooses the overflow side for a 6th string (melody up / bass down), so
-%% the labels land on exactly the same lines as the string-box markers.
-%% A transparent strut forces the column's vertical extent to be SYMMETRIC about
-%% y=0 (the middle line); otherwise InstrumentName centres its (lopsided, for 6
-%% strings) extent on the staff and the whole column slides off the lines.
-#(define (stk-names-markup up labels)
-   (let* ((count (length labels))
-          (ys    (map (lambda (n) (/ (stk-string-pos n count up) 2.0)) (iota count 1)))
-          (m     (+ (apply max (map abs ys)) 0.4))       ; clear the letter heights
-          (rows  (map (lambda (y txt) (make-stk-staffline-markup y txt)) ys labels))
+%% A label column of LABELS (markups, top string first) at the staff
+%% POSITIONS (+4 = top line of a Chapman staff, 0 = middle, -4 = bottom),
+%% each name centred on its line and aligned by ALIGN (LEFT, CENTER, RIGHT).
+%% The offsets are in staff spaces, so the font size changes only the
+%% letters, never their lines.  A transparent strut makes the column's
+%% vertical extent symmetric about the middle line; otherwise InstrumentName
+%% centres a lopsided column (6 strings) on the staff and it slides off the
+%% lines.
+#(define (stk-labels-markup labels positions align)
+   (let* ((ys    (map (lambda (p) (/ p 2.0)) positions))
+          (m     (+ (apply max (map abs ys)) 0.4))
+          (rows  (map (lambda (y txt)
+                        (make-translate-markup
+                         (cons 0.0 y)
+                         (make-general-align-markup
+                          Y CENTER (make-general-align-markup X align txt))))
+                      ys labels))
           (strut (make-with-dimensions-markup (cons 0.0 0.0) (cons (- m) m) (make-null-markup))))
      (make-fontsize-markup -6 (make-overlay-markup (cons strut rows)))))
+
+%% An X-offset for an instrument name that lines it up with the other
+%% instrument names of its system: their leftmost left edge (DIR = LEFT),
+%% rightmost right edge (RIGHT), or the centre of the widest (CENTER).
+#(define (stk-aligned-instrument-name dir)
+   (lambda (grob)
+     (let* ((base  system-start-text::calc-x-offset)
+            (ext   (lambda (g)
+                     (let ((s (ly:grob-property g 'stencil)))
+                       (and (ly:stencil? s)
+                            (let ((e (ly:stencil-extent s X)))
+                              (and (not (interval-empty? e))
+                                   (coord-translate e (base g))))))))
+            (exts  (filter-map
+                    (lambda (g) (and (grob::has-interface g 'system-start-text-interface)
+                                     (ext g)))
+                    (ly:grob-array->list
+                     (ly:grob-object (ly:grob-system grob) 'elements))))
+            (edge  (lambda (e) (cond ((eqv? dir LEFT) (car e))
+                                     ((eqv? dir RIGHT) (cdr e))
+                                     (else (interval-center e)))))
+            (own   (ext grob)))
+       (if (and own (pair? exts))
+           (+ (base grob)
+              (- (cond ((eqv? dir LEFT) (apply min (map car exts)))
+                       ((eqv? dir RIGHT) (apply max (map cdr exts)))
+                       (else (edge (car (sort exts (lambda (a b)
+                                                     (> (interval-length a)
+                                                        (interval-length b))))))))
+                 (edge own)))
+           (base grob)))))
+
+%% Stk_tuning_labels_engraver labels each line of a Chapman staff with the
+%% open string it stands for, as the staff's instrumentName, by
+%% stickLabelStyle, stickLabelAlign, stickLabelColumnAlign and
+%% stickLabelPositions.  The Chapman staves consist it; \remove it (or
+%% \omit InstrumentName) for a staff without labels, or consist it in
+%% another staff that has stickTuning and stickSide.
+#(define (Stk_tuning_labels_engraver context)
+   (make-engraver
+    ((initialize engraver)
+     ;; before InstrumentName is made
+     (let ((tuning (ly:context-property context 'stickTuning #f))
+           (side   (stk-side->dir (ly:context-property context 'stickSide #f))))
+       (when (and tuning side)
+         (let* ((up    (= side UP))
+                (spns  (stk-side-pitches tuning up))
+                (count (length spns))
+                (pos   (ly:context-property context 'stickLabelPositions stk-string-pos))
+                (spn?  (eq? (ly:context-property context 'stickLabelStyle 'letter) 'spn)))
+           (ly:context-set-property!
+            context 'instrumentName
+            (stk-labels-markup
+             (map (lambda (spn) (if spn? (make-stk-spn-markup spn) (stk-spn->label spn))) spns)
+             (map (lambda (n) (pos n count up)) (iota count 1))
+             (ly:context-property context 'stickLabelAlign RIGHT)))))))
+    (acknowledgers
+     ((system-start-text-interface engraver grob source-engraver)
+      (let ((dir (ly:context-property context 'stickLabelColumnAlign #f)))
+        (when (ly:dir? dir)
+          (ly:grob-set-property! grob 'X-offset (stk-aligned-instrument-name dir))))))))
 
 %% ---- the Chapman Stick contexts ------------------------------------------
 %% Shared, tuning-INDEPENDENT staff behaviour (the two engravers plus the
@@ -812,6 +907,7 @@ stickStaffBehaviour = \with {
   %% end of timestep) is in place when the fret label is emitted.
   \consists #Stk_input_engraver
   \consists #Stk_fret_engraver
+  \consists #Stk_tuning_labels_engraver
   \override InstrumentName.self-alignment-X = #RIGHT   % hug the clef
   \override InstrumentName.padding = #0.3
   %% Route EVERY notehead through our stencil (harmless for plain notes -- it
